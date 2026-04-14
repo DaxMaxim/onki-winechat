@@ -1,66 +1,200 @@
-import Image from "next/image";
-import styles from "./page.module.css";
+"use client";
+
+import { useState, useCallback, useEffect } from "react";
+import QueryInput from "@/components/QueryInput";
+import AnswerDisplay from "@/components/AnswerDisplay";
+import WineCard from "@/components/WineCard";
+import ShowYourWork from "@/components/ShowYourWork";
+import LoadingState from "@/components/LoadingState";
+import { QueryResponse, QueryReasoning, ScoredWine } from "@/lib/types";
 
 export default function Home() {
+  const [isLoading, setIsLoading] = useState(false);
+  const [answer, setAnswer] = useState("");
+  const [explanation, setExplanation] = useState("");
+  const [topPickExplanation, setTopPickExplanation] = useState("");
+  const [wines, setWines] = useState<ScoredWine[]>([]);
+  const [reasoning, setReasoning] = useState<QueryReasoning | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [hasQueried, setHasQueried] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(3);
+
+  // Auto-speak on new answer
+  useEffect(() => {
+    if (answer && typeof window !== "undefined" && window.speechSynthesis) {
+      // Small delay to let the UI render first
+      const timer = setTimeout(() => {
+        const utterance = new SpeechSynthesisUtterance(answer);
+        utterance.rate = 0.95;
+        utterance.pitch = 1;
+        // Try to find a good voice
+        const voices = window.speechSynthesis.getVoices();
+        const preferred = voices.find(
+          (v) =>
+            v.name.includes("Samantha") ||
+            v.name.includes("Google") ||
+            v.name.includes("Natural")
+        );
+        if (preferred) utterance.voice = preferred;
+        window.speechSynthesis.speak(utterance);
+      }, 300);
+      return () => clearTimeout(timer);
+    }
+  }, [answer]);
+
+  const handleQuery = useCallback(async (query: string) => {
+    setIsLoading(true);
+    setError(null);
+    setHasQueried(true);
+    setVisibleCount(3);
+
+    // Cancel any existing speech
+    if (typeof window !== "undefined" && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+
+    try {
+      const res = await fetch("/api/query", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query }),
+      });
+
+      const data: QueryResponse = await res.json();
+
+      if (data.success) {
+        setAnswer(data.answer);
+        setExplanation(data.explanation || "");
+        setTopPickExplanation(data.top_pick_explanation || "");
+        setWines(data.wines);
+        setReasoning(data.reasoning);
+        setError(null);
+      } else {
+        setError(data.error || "Something went wrong.");
+        setAnswer("");
+        setExplanation("");
+        setTopPickExplanation("");
+        setWines([]);
+        setReasoning(null);
+      }
+    } catch (err) {
+      console.error("Query failed:", err);
+      setError(
+        "Failed to connect to the server. Please check your connection and try again."
+      );
+      setAnswer("");
+      setExplanation("");
+      setTopPickExplanation("");
+      setWines([]);
+      setReasoning(null);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
   return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <Image
-          className={styles.logo}
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <div className="app-container">
+      {/* Header */}
+      <header className="app-header">
+        <div className="app-logo">
+          <svg
+            className="app-logo-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          >
+            <path d="M8 2h8l2 8a6 6 0 0 1-12 0l2-8z" />
+            <path d="M12 16v4" />
+            <path d="M8 22h8" />
+          </svg>
+          <h1 className="app-title">Wine Explorer</h1>
+        </div>
+        <p className="app-subtitle">
+          Voice-enabled wine discovery · Grounded in data · Transparent
+          reasoning
+        </p>
+      </header>
+
+      {/* Query Input */}
+      <QueryInput onSubmit={handleQuery} isLoading={isLoading} />
+
+      {/* Loading State */}
+      {isLoading && <LoadingState />}
+
+      {/* Error */}
+      {error && !isLoading && (
+        <div className="error-display" id="error-display">
+          <div className="error-icon">
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+          </div>
+          <p className="error-text">{error}</p>
+        </div>
+      )}
+
+      {/* Answer */}
+      {!isLoading && answer && (
+        <AnswerDisplay
+          answer={answer}
+          explanation={explanation}
+          topPickExplanation={topPickExplanation}
+          isLoading={isLoading}
         />
-        <div className={styles.intro}>
-          <h1>To get started, edit the page.tsx file.</h1>
-          <p>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
+      )}
+
+      {/* Wine Results */}
+      {!isLoading && wines.length > 0 && (
+        <div className="wine-results" id="wine-results">
+          <h2 className="wine-results-title">
+            {wines.length <= 3
+              ? `${wines.length} Match${wines.length === 1 ? "" : "es"}`
+              : `Showing ${Math.min(visibleCount, wines.length)} of ${wines.length} matches`}
+          </h2>
+          <div className="wine-cards-grid">
+            {wines.slice(0, visibleCount).map((wine, idx) => (
+              <WineCard key={wine.id + idx} wine={wine} rank={idx + 1} />
+            ))}
+          </div>
+          {wines.length > visibleCount && (
+            <button
+              className="load-more-btn"
+              id="load-more-btn"
+              onClick={() => setVisibleCount((prev) => prev + 3)}
             >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learning
-            </a>{" "}
-            center.
+              Load more ({wines.length - visibleCount} remaining)
+            </button>
+          )}
+          <p className="trust-line">
+            All results are derived directly from the dataset — no external data used.
           </p>
         </div>
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className={styles.secondary}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+      )}
+
+      {/* Show Your Work */}
+      {!isLoading && reasoning && <ShowYourWork reasoning={reasoning} />}
+
+      {/* Empty State (before any query) */}
+      {!hasQueried && !isLoading && (
+        <div className="empty-state">
+          <div className="empty-state-icon">🍷</div>
+          <p className="empty-state-text">
+            Ask me anything about wine — try your voice or type a question
+            above. I&apos;ll search our curated collection and explain my
+            reasoning.
+          </p>
         </div>
-      </main>
+      )}
     </div>
   );
 }
