@@ -105,6 +105,20 @@ export function lookupWineByName(
   // (prevents matching single common words like "red" or "wine")
   if (queryTokens.length < 2) return null;
 
+  // Reject queries that are just generic wine/grape terms — these are
+  // informational queries, not wine-name lookups.
+  const genericTerms = new Set([
+    "wine", "wines", "red", "white", "rose", "sparkling", "dessert",
+    "pinot", "noir", "grigio", "gris", "blanc", "cabernet", "sauvignon",
+    "merlot", "chardonnay", "riesling", "syrah", "shiraz", "malbec",
+    "tempranillo", "sangiovese", "nebbiolo", "zinfandel", "grenache",
+    "burgundy", "bordeaux", "champagne", "tuscany", "rioja", "barolo",
+    "chianti", "prosecco", "cava", "port", "sherry",
+    "about", "information", "general", "tell", "what",
+  ]);
+  const nonGenericTokens = queryTokens.filter((t) => !genericTerms.has(t));
+  if (nonGenericTokens.length < 1) return null;
+
   // 1. Exact normalized match
   const exactMatch = index.find((e) => e.normalized === normalizedQuery);
   if (exactMatch) return exactMatch.wine;

@@ -181,6 +181,27 @@ export function generateResponse(
   const top = wines[0];
   const hasRelaxation = relaxationSteps.length > 0;
 
+  // Build top pick details (shared by all paths)
+  const topDetails: string[] = [];
+  if (top.max_rating_score) topDetails.push(`${top.max_rating_score} points`);
+  if (top.price) topDetails.push(`$${top.price}`);
+  const topPickStr = topDetails.length > 0
+    ? `${top.name} by ${top.producer} — ${topDetails.join(", ")}`
+    : `${top.name} by ${top.producer}`;
+
+  // ── FALLBACK PATH: relaxation was applied ──
+  // Never say "matching your criteria" — results don't match the original query.
+  if (hasRelaxation) {
+    const relaxDescs = relaxationSteps.map((s) => s.description).join(". ");
+
+    if (wines.length === 1) {
+      return `No exact matches found for your criteria. ${relaxDescs}. Here's the closest alternative: ${topPickStr}.`;
+    }
+    return `No exact matches found for your criteria. ${relaxDescs}. Showing closest alternatives. Top pick: ${topPickStr}.`;
+  }
+
+  // ── EXACT MATCH PATHS: no relaxation ──
+
   // Build filter description for context
   const filterParts: string[] = [];
   const f = query.resolved_filters;
@@ -197,17 +218,10 @@ export function generateResponse(
   const hasFilters = filterParts.length > 0;
   const filterDesc = filterParts.join(", ");
 
-  // Relaxation note
-  let relaxNote = "";
-  if (hasRelaxation) {
-    const lastStep = relaxationSteps[relaxationSteps.length - 1];
-    relaxNote = ` Note: ${lastStep.description}.`;
-  }
-
   // Ranking description — precise, data-backed
   const rankDesc = buildRankingDescription(query);
 
-  // Response based on query type and result count
+  // Lookup — single specific wine
   if (query.query_type === "lookup" && wines.length === 1) {
     const ratingStr = top.max_rating_score
       ? `, rated ${top.max_rating_score} points`
@@ -215,37 +229,29 @@ export function generateResponse(
     const priceStr = top.price ? ` at $${top.price}` : "";
     return `Here's what I found: ${top.name} by ${top.producer}${priceStr}${ratingStr}. ${
       top.region ? `It's from ${top.region}, ${top.country}.` : ""
-    }${relaxNote}`;
+    }`;
   }
 
+  // Single exact match
   if (totalMatched === 1) {
     const ratingStr = top.max_rating_score
       ? `, rated ${top.max_rating_score} points`
       : "";
-    return `There's exactly one wine matching ${filterDesc}: ${top.name} by ${top.producer} at $${top.price ?? "N/A"}${ratingStr}.${relaxNote}`;
+    return `There's exactly one wine matching ${filterDesc}: ${top.name} by ${top.producer} at $${top.price ?? "N/A"}${ratingStr}.`;
   }
 
-  // Multiple results — build top pick sentence
-  const topDetails: string[] = [];
-  if (top.max_rating_score) topDetails.push(`${top.max_rating_score} points`);
-  if (top.price) topDetails.push(`$${top.price}`);
-  const topPickStr = topDetails.length > 0
-    ? `${top.name} by ${top.producer} — ${topDetails.join(", ")}`
-    : `${top.name} by ${top.producer}`;
-
-  // Use different phrasing based on whether filters were applied
+  // Multiple exact results — no filters
   if (!hasFilters) {
-    // Unfiltered / subjective query
-    return `Here are some great options based on your request, ${rankDesc}. Top pick: ${topPickStr}.${relaxNote}`;
+    return `Here are some great options based on your request, ${rankDesc}. Top pick: ${topPickStr}.`;
   }
 
-  // Filter query — direct, factual tone
+  // Multiple exact results — filter query
   if (query.query_type === "filter") {
-    return `Here are the top wines matching ${filterDesc}, ${rankDesc}. Top pick: ${topPickStr}.${relaxNote}`;
+    return `Here are the top wines matching ${filterDesc}, ${rankDesc}. Top pick: ${topPickStr}.`;
   }
 
-  // Recommendation query with filters
-  return `From ${totalMatched} matching wines (${filterDesc}), here are the best options ${rankDesc}. Top pick: ${topPickStr}.${relaxNote}`;
+  // Multiple exact results — recommendation with filters
+  return `From ${totalMatched} matching wines (${filterDesc}), here are the best options ${rankDesc}. Top pick: ${topPickStr}.`;
 }
 
 /**

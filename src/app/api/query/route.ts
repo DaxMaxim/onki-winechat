@@ -17,6 +17,7 @@ import {
   generateRankingExplanation,
 } from "@/lib/generateResponse";
 import { lookupWineByName, generateWineSummary } from "@/lib/wineLookup";
+import { matchRegionInfo, getTopWinesForTerm } from "@/lib/regionInfo";
 import {
   QueryResponse,
   QueryReasoning,
@@ -148,8 +149,88 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 3. Handle clarification
+    // 3. Handle clarification — try to enrich with region info if possible
     if (parsedQuery.needs_clarification && parsedQuery.clarifying_question) {
+      const regionMatch = matchRegionInfo(userQuery);
+
+      if (regionMatch) {
+        // We can provide immediate value + optionally ask for more
+        const topWines = getTopWinesForTerm(
+          wines,
+          regionMatch.term,
+          regionMatch.type,
+          3
+        );
+
+        const scoredTopWines = topWines.map((w) => ({
+          ...w,
+          score: 1.0,
+          score_breakdown: {
+            normalized_rating: w.max_rating_score
+              ? w.max_rating_score / 100
+              : 0,
+            value_score: 0,
+            preference_boost: 0,
+          },
+        }));
+
+        const wineListStr =
+          topWines.length > 0
+            ? ` Here are the top-rated ${regionMatch.term} wines in our collection.`
+            : "";
+
+        const answer = `${regionMatch.info}${wineListStr} I can also show more specific recommendations — are you looking for a particular price range, style, or occasion?`;
+
+        const elapsed = Date.now() - startTime;
+        console.log(
+          `[api] Informational query enriched: "${regionMatch.term}" (${regionMatch.type}) with ${topWines.length} wines in ${elapsed}ms`
+        );
+
+        const infoResponse: QueryResponse = {
+          success: true,
+          answer,
+          explanation: `Showing general information about ${regionMatch.term} with top-rated wines from the dataset.`,
+          top_pick_explanation: "",
+          wines: scoredTopWines,
+          reasoning: {
+            original_query: userQuery,
+            parsed_query: parsedQuery,
+            resolved_query: {
+              ...parsedQuery,
+              resolved_filters: parsedQuery.hard_filters,
+              assumptions: [
+                `Detected informational query about ${regionMatch.term}`,
+                "Provided static region knowledge + top-rated wines",
+              ],
+            },
+            applied_filters: {
+              [regionMatch.type === "country"
+                ? "Country"
+                : regionMatch.type === "varietal"
+                ? "Varietal"
+                : "Region"]: regionMatch.term,
+            },
+            total_wines: wines.length,
+            matched_count: topWines.length,
+            relaxation_steps: [],
+            assumptions: [
+              `Detected informational query about ${regionMatch.term}`,
+              "Provided static region knowledge + top-rated wines",
+            ],
+            scoring_weights: {
+              rating_weight: 1,
+              value_weight: 0,
+              preference_weight: 0,
+            },
+            ranking_explanation:
+              "Top wines from the region sorted by highest critic rating.",
+          },
+        };
+
+        return NextResponse.json(infoResponse);
+      }
+
+      // No region match — fall back to bare clarification
       const clarificationResponse: QueryResponse = {
         success: true,
         answer: parsedQuery.clarifying_question,
